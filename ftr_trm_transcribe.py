@@ -13,6 +13,7 @@ import argparse
 import importlib
 import json
 import logging
+import math
 import os
 import re
 import shlex
@@ -39,6 +40,7 @@ BUNDLED_MODEL_NAMES = (
     "ggml-small.en.bin",
     "ggml-base.en.bin",
 )
+DEFAULT_SECTION_MINUTES = 15
 
 
 class PipelineError(RuntimeError):
@@ -50,6 +52,9 @@ class AudioJob:
     path: Path
     channel: int | None
     label: str
+    offset_seconds: float = 0.0
+    part: int | None = None
+    channel_stem: str | None = None
 
 
 @dataclass
@@ -59,6 +64,8 @@ class Transcript:
     label: str
     segments: list[dict[str, Any]]
     metadata: dict[str, Any]
+    part: int | None = None
+    channel_stem: str | None = None
 
 
 @dataclass
@@ -234,7 +241,7 @@ def infer_session_name(input_path: Path, audio_jobs: Sequence[AudioJob] | None =
     if audio_jobs:
         prefixes: list[str] = []
         for job in audio_jobs:
-            match = re.match(r"(?P<prefix>.+?)_ch\d+$", job.path.stem)
+            match = re.match(r"(?P<prefix>.+?)_ch\d+(?:_part\d+)?$", job.path.stem)
             if match:
                 prefixes.append(match.group("prefix"))
         if prefixes and len(set(prefixes)) == 1:
@@ -242,7 +249,7 @@ def infer_session_name(input_path: Path, audio_jobs: Sequence[AudioJob] | None =
 
         stereo_prefixes: list[str] = []
         for job in audio_jobs:
-            match = re.match(r"(?P<prefix>.+?)_stereo$", job.path.stem)
+            match = re.match(r"(?P<prefix>.+?)_stereo(?:_part\d+)?$", job.path.stem)
             if match:
                 stereo_prefixes.append(match.group("prefix"))
         if stereo_prefixes and len(set(stereo_prefixes)) == 1:
@@ -271,7 +278,7 @@ def discover_audio_files(input_path: Path, *, suffix: str | None = None, split_o
             continue
         if expected_suffix and suffix_lower != expected_suffix:
             continue
-        if split_only and not re.search(r"_ch\d+$", path.stem):
+        if split_only and not re.search(r"_ch\d+(?:_part\d+)?$", path.stem):
             continue
         files.append(path)
 
@@ -284,38 +291,145 @@ def discover_audio_files(input_path: Path, *, suffix: str | None = None, split_o
 
 
 def channel_from_path(path: Path, fallback: int) -> tuple[int | None, str]:
-    match = re.search(r"_ch(?P<channel>\d+)$", path.stem)
+    match = re.search(r"_ch(?P<channel>\d+)(?:_part\d+)?$", path.stem)
     if match:
         channel = int(match.group("channel"))
         return channel, f"channel_{channel}"
 
-    if re.search(r"_stereo$", path.stem):
+    if re.search(r"_stereo(?:_part\d+)?$", path.stem):
         return None, "stereo"
 
     LOG.warning("%s has no _chNN suffix; assigning channel_%d by sort order", path.name, fallback)
     return fallback, f"channel_{fallback}"
 
 
-def make_audio_jobs(audio_files: Sequence[Path]) -> list[AudioJob]:
+def probe_duration(path: Path, ffprobe: str) -> float | None:
+    """Return the audio duration in seconds, or None if it cannot be probed."""
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        LOG.warning("could not probe duration of %s: %s", path.name, exc)
+        return None
+    try:
+        return float(proc.stdout.strip())
+    except ValueError:
+        return None
+
+
+def cut_section(ffmpeg: str, src: Path, dest: Path, start: float, duration: int) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # Stream copy (-c copy) does not reliably trim FLAC here, so re-encode.
+    # FLAC/PCM are lossless, and -ss after -i gives a sample-accurate cut so the
+    # section's local timestamps line up exactly with its offset.
+    codec = "pcm_s16le" if dest.suffix.lower() == ".wav" else "flac"
+    run_command(
+        [
+            ffmpeg,
+            "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(src),
+            "-ss", f"{start:.3f}",
+            "-t", str(duration),
+            "-c:a", codec,
+            str(dest),
+        ],
+        label=f"split section {dest.name}",
+    )
+    if not dest.is_file() or dest.stat().st_size == 0:
+        raise PipelineError(f"failed to create audio section {dest}")
+
+
+def make_audio_jobs(
+    audio_files: Sequence[Path],
+    *,
+    sections_dir: Path,
+    ffmpeg: str,
+    ffprobe: str,
+    section_seconds: int,
+    overwrite: bool,
+) -> list[AudioJob]:
+    """One job per channel file, but split channels longer than section_seconds.
+
+    Each produced section keeps a time offset so its transcript timestamps can
+    be shifted back onto the full-session timeline.
+    """
     jobs: list[AudioJob] = []
     for index, path in enumerate(audio_files, 1):
         channel, label = channel_from_path(path, index)
-        jobs.append(AudioJob(path=path, channel=channel, label=label))
+        stem = path.stem
+        duration = probe_duration(path, ffprobe) if section_seconds > 0 else None
+
+        if not section_seconds or duration is None or duration <= section_seconds + 0.5:
+            if section_seconds and duration is None:
+                LOG.warning("%s: could not determine length; transcribing whole file", path.name)
+            jobs.append(AudioJob(path=path, channel=channel, label=label, channel_stem=stem))
+            continue
+
+        n_parts = math.ceil(duration / section_seconds)
+        LOG.info(
+            "splitting %s (%s) into %d sections of up to %d min",
+            path.name, format_duration(duration), n_parts, section_seconds // 60,
+        )
+        for part in range(1, n_parts + 1):
+            start = float((part - 1) * section_seconds)
+            dest = sections_dir / f"{stem}_part{part:02d}{path.suffix}"
+            if dest.is_file() and dest.stat().st_size > 0 and not overwrite:
+                LOG.info("  reusing existing section %s", dest.name)
+            else:
+                cut_section(ffmpeg, path, dest, start, section_seconds)
+            jobs.append(
+                AudioJob(
+                    path=dest,
+                    channel=channel,
+                    label=label,
+                    offset_seconds=start,
+                    part=part,
+                    channel_stem=stem,
+                )
+            )
     return jobs
 
 
+def section_seconds_from_args(args: argparse.Namespace) -> int:
+    minutes = getattr(args, "section_minutes", DEFAULT_SECTION_MINUTES)
+    if not minutes or minutes <= 0:
+        return 0
+    return int(round(minutes * 60))
+
+
 def prepare_audio(args: argparse.Namespace, input_path: Path, work_dir: Path) -> list[AudioJob]:
+    ffmpeg = args.ffmpeg or default_tool("ffmpeg", STATIC_FFMPEG)
+    ffprobe = args.ffprobe or default_tool("ffprobe", STATIC_FFPROBE)
+    section_seconds = section_seconds_from_args(args)
+    sections_dir = work_dir / "audio" / "sections"
+
     if args.audio_only:
         files = discover_audio_files(input_path, suffix=None, split_only=False)
-        return make_audio_jobs(files)
+        return make_audio_jobs(
+            files,
+            sections_dir=sections_dir,
+            ffmpeg=ffmpeg,
+            ffprobe=ffprobe,
+            section_seconds=section_seconds,
+            overwrite=args.overwrite,
+        )
 
     converter = Path(args.converter) if args.converter else None
     if converter and not converter.is_file():
         raise PipelineError(f"converter script not found: {converter}")
 
     audio_dir = work_dir / "audio"
-    ffmpeg = args.ffmpeg or default_tool("ffmpeg", STATIC_FFMPEG)
-    ffprobe = args.ffprobe or default_tool("ffprobe", STATIC_FFPROBE)
 
     converter_args: list[str | Path] = [
         "convert",
@@ -354,7 +468,14 @@ def prepare_audio(args: argparse.Namespace, input_path: Path, work_dir: Path) ->
         suffix=args.format,
         split_only=args.mode == "split",
     )
-    return make_audio_jobs(files)
+    return make_audio_jobs(
+        files,
+        sections_dir=sections_dir,
+        ffmpeg=ffmpeg,
+        ffprobe=ffprobe,
+        section_seconds=section_seconds,
+        overwrite=args.overwrite,
+    )
 
 
 def normalize_language(value: str | None) -> str | None:
@@ -853,6 +974,61 @@ def write_timing_output(work_dir: Path, timing: RunTiming, args: argparse.Namesp
     return path
 
 
+def job_transcript_dir(transcript: Transcript, transcripts_dir: Path) -> Path:
+    """Per-section transcripts go under transcripts/sections; whole channels don't."""
+    if transcript.part is not None:
+        return transcripts_dir / "sections"
+    return transcripts_dir
+
+
+def combine_channel_transcripts(
+    section_transcripts: Sequence[Transcript],
+    transcripts_dir: Path,
+    args: argparse.Namespace,
+) -> tuple[list[Transcript], list[Path]]:
+    """Recombine section transcripts into one transcript per channel.
+
+    Sections were already written individually and their timestamps offset onto
+    the session timeline. Channels that were not split pass through untouched.
+    """
+    groups: dict[str, list[Transcript]] = {}
+    order: list[str] = []
+    for transcript in section_transcripts:
+        key = transcript.channel_stem or transcript.source.stem
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(transcript)
+
+    channel_transcripts: list[Transcript] = []
+    written: list[Path] = []
+    for key in order:
+        members = sorted(groups[key], key=lambda t: (t.part if t.part is not None else 0))
+        if len(members) == 1 and members[0].part is None:
+            channel_transcripts.append(members[0])  # already written as a whole channel
+            continue
+
+        segments: list[dict[str, Any]] = []
+        for member in members:
+            segments.extend(member.segments)
+        segments.sort(key=lambda seg: float(seg["start"]))
+        combined = Transcript(
+            source=Path(key),
+            channel=members[0].channel,
+            label=members[0].label,
+            segments=segments,
+            metadata={
+                "sections": len(members),
+                "section_sources": [member.source.name for member in members],
+            },
+            channel_stem=key,
+        )
+        written.extend(write_transcript_outputs(combined, transcripts_dir, args))
+        LOG.info("recombined %d sections into channel transcript %s", len(members), key)
+        channel_transcripts.append(combined)
+    return channel_transcripts, written
+
+
 def planned_output_paths(
     work_dir: Path,
     jobs: Sequence[AudioJob],
@@ -860,9 +1036,19 @@ def planned_output_paths(
     args: argparse.Namespace,
 ) -> list[Path]:
     transcripts_dir = work_dir / "transcripts"
+    sections_dir = transcripts_dir / "sections"
     paths: list[Path] = []
+    channel_stems: list[str] = []
     for job in jobs:
-        paths.extend(transcript_paths(transcripts_dir, job.path.stem))
+        if job.part is not None:
+            paths.extend(transcript_paths(sections_dir, job.path.stem))
+            stem = job.channel_stem or job.path.stem
+            if stem not in channel_stems:
+                channel_stems.append(stem)
+        else:
+            paths.extend(transcript_paths(transcripts_dir, job.path.stem))
+    for stem in channel_stems:
+        paths.extend(transcript_paths(transcripts_dir, stem))
     if args.merge:
         merged_dir = work_dir / "merged"
         paths.extend(merged_paths(merged_dir, session_name))
@@ -881,10 +1067,12 @@ def transcribe_one_job(
 ) -> tuple[int, Transcript, dict[str, Any]]:
     job_started_at = now_iso()
     job_start = time.monotonic()
+    part_note = f" part {job.part:02d}" if job.part is not None else ""
     LOG.info(
-        "transcribing %s as %s (%d/%d) with %s",
+        "transcribing %s as %s%s (%d/%d) with %s",
         job.path.name,
         job.label,
+        part_note,
         index,
         total_jobs,
         model,
@@ -902,19 +1090,35 @@ def transcribe_one_job(
             f"{job.path.name} produced no transcript segments; pass --allow-empty to keep empty outputs"
         )
 
+    # Shift section timestamps back onto the full-session timeline.
+    if job.offset_seconds:
+        offset = float(job.offset_seconds)
+        for segment in segments:
+            if segment.get("start") is not None:
+                segment["start"] = float(segment["start"]) + offset
+            if segment.get("end") is not None:
+                segment["end"] = float(segment["end"]) + offset
+        metadata["offset_seconds"] = offset
+
     metadata["elapsed_seconds"] = round(job_elapsed, 3)
+    if job.part is not None:
+        metadata["part"] = job.part
     transcript = Transcript(
         source=job.path,
         channel=job.channel,
         label=job.label,
         segments=segments,
         metadata=metadata,
+        part=job.part,
+        channel_stem=job.channel_stem,
     )
     timing = {
         "source": job.path.name,
         "source_path": str(job.path),
         "channel": job.channel,
         "speaker": job.label,
+        "part": job.part,
+        "offset_seconds": round(float(job.offset_seconds), 3),
         "started_at": job_started_at,
         "finished_at": now_iso(),
         "elapsed_seconds": round(job_elapsed, 3),
@@ -951,9 +1155,10 @@ def transcribe_jobs(
             ]
             for future in as_completed(futures):
                 index, transcript, timing = future.result()
-                written.extend(write_transcript_outputs(transcript, transcripts_dir, args))
+                target_dir = job_transcript_dir(transcript, transcripts_dir)
+                written.extend(write_transcript_outputs(transcript, target_dir, args))
                 LOG.info("wrote transcript outputs for %s", transcript.source.name)
-                completed_rows.append((index, transcript if args.merge else None, timing))
+                completed_rows.append((index, transcript, timing))
                 total_elapsed = time.monotonic() - run_start
                 completed = len(completed_rows)
                 remaining_jobs = total_jobs - completed
@@ -973,10 +1178,10 @@ def transcribe_jobs(
     else:
         for index, job in enumerate(jobs, 1):
             _, transcript, timing = transcribe_one_job(index, total_jobs, job, engine, args, model)
-            written.extend(write_transcript_outputs(transcript, transcripts_dir, args))
+            target_dir = job_transcript_dir(transcript, transcripts_dir)
+            written.extend(write_transcript_outputs(transcript, target_dir, args))
             LOG.info("wrote transcript outputs for %s", transcript.source.name)
-            if args.merge:
-                transcripts.append(transcript)
+            transcripts.append(transcript)
             timing_jobs.append(timing)
 
             total_elapsed = time.monotonic() - run_start
@@ -1018,6 +1223,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise PipelineError("--threads must be a positive integer")
     if args.parallel_jobs <= 0:
         raise PipelineError("--parallel-jobs must be a positive integer")
+    if getattr(args, "section_minutes", 0) is not None and args.section_minutes < 0:
+        raise PipelineError("--section-minutes must be zero or greater")
     if args.parallel_jobs > 1 and args.engine != "whisper.cpp":
         raise PipelineError("--parallel-jobs > 1 is currently supported only with --engine whisper.cpp")
 
@@ -1137,6 +1344,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="base session name for joined audio and merged transcripts",
     )
     parser.add_argument(
+        "--section-minutes",
+        type=float,
+        default=DEFAULT_SECTION_MINUTES,
+        help=(
+            "split any channel longer than this many minutes into sections of at "
+            "most this length before transcription (0 disables; default: "
+            f"{DEFAULT_SECTION_MINUTES})"
+        ),
+    )
+    parser.add_argument(
         "--converter",
         help="path to ftr_trm_converter.py (default: sibling script)",
     )
@@ -1190,7 +1407,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ensure_can_write(planned_output_paths(work_dir, jobs, session_name, args), args.overwrite)
 
         engine = make_engine(args, work_dir)
-        transcripts, timing, written = transcribe_jobs(
+        section_transcripts, timing, written = transcribe_jobs(
             jobs,
             engine,
             args,
@@ -1198,8 +1415,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             transcripts_dir=transcripts_dir,
         )
 
+        channel_transcripts, channel_written = combine_channel_transcripts(
+            section_transcripts, transcripts_dir, args
+        )
+        written.extend(channel_written)
+
         if args.merge:
-            written.extend(write_merged_outputs(transcripts, work_dir / "merged", session_name, args))
+            written.extend(
+                write_merged_outputs(channel_transcripts, work_dir / "merged", session_name, args)
+            )
 
         written.append(write_timing_output(work_dir, timing, args))
 

@@ -27,6 +27,9 @@ python3 trm_to_text.py <folder-of-trm-files>
 
 Outputs land under `<folder>/stt/` — per-channel transcripts plus a merged,
 channel-labelled session transcript (`merged/<name>_merged_postprocessed.txt`).
+Recordings longer than 15 minutes are automatically split into ≤15-minute
+sections (with a transcript per section, correct global timestamps, and a
+recombined per-channel transcript); tune with `--section-minutes N`.
 
 ## How it works
 

@@ -46,6 +46,26 @@ wrapper defaults to `small.en`, merged transcript output, split-channel FLAC,
 four concurrent channel jobs, and six `whisper.cpp` threads per job. Use
 `--allow-empty` when a recording may have silent/unused channels.
 
+## Long Recordings Are Split Into 15-Minute Sections
+
+Any channel longer than 15 minutes is automatically split into sections of at
+most 15 minutes before transcription, so no single speech-to-text pass runs on
+an unbounded amount of audio. Each section is transcribed separately and its
+timestamps are shifted back onto the full-session timeline, so the recombined
+per-channel and merged transcripts read continuously.
+
+For a split session the output gains:
+
+```text
+WORK_DIR/audio/sections/<name>_chNN_partKK.flac   # <=15 min audio pieces
+WORK_DIR/transcripts/sections/<name>_chNN_partKK.*  # per-section transcripts
+WORK_DIR/transcripts/<name>_chNN.*                  # recombined per channel
+```
+
+Sections carry global timestamps (part 2 starts at 00:15:00, etc.). Sessions of
+15 minutes or less are transcribed whole, exactly as before. Change the limit
+with `--section-minutes N` (use `0` to disable splitting).
+
 Per-channel transcript files are written as soon as that channel finishes. The
 merged transcript and `timing.json` are written after all channels complete.
 The raw merged TXT remains timestamped. A separate

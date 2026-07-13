@@ -65,6 +65,14 @@ Inside the folder you selected, under `stt\`:
 The **merged** transcript labels every line with its channel
 (`channel_1`, `channel_2`, ...), which usually maps to a courtroom microphone.
 
+### Long recordings
+
+Anything longer than 15 minutes is automatically split into 15-minute
+sections. You get a separate transcript for each block (under
+`transcripts\sections\`, e.g. `..._ch01_part02.txt` covering 15:00-30:00) plus
+the recombined per-channel and merged transcripts. Timestamps stay correct
+across the whole session.
+
 ---
 
 ## Tips
