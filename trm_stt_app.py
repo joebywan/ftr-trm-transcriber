@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""FTR / TRM Transcriber - drag-and-drop desktop app.
+
+A minimal Tkinter GUI for court transcribers on Windows:
+
+    1. Drop a folder of .trm files onto the window (or click Browse).
+    2. Pick a model (defaults to the one installed by setup).
+    3. Click Transcribe and watch progress.
+    4. Open the output folder when it finishes.
+
+It runs the existing local pipeline (trm_to_text.py -> ftr_trm_transcribe.py)
+as a subprocess and streams its log into the window. Everything is local and
+offline; the only step that ever touches the internet is setup_deps.py.
+"""
+
+from __future__ import annotations
+
+import os
+import queue
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+# Make a setup-vendored drag-and-drop library importable, if present.
+_VENDOR_LIBS = ROOT / "vendor" / "pylibs"
+if _VENDOR_LIBS.is_dir():
+    sys.path.insert(0, str(_VENDOR_LIBS))
+
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+try:  # optional - installed by setup_deps.py for true drag-and-drop
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+
+    _HAS_DND = True
+except Exception:  # pragma: no cover - absence is expected on a bare install
+    DND_FILES = None
+    TkinterDnD = None
+    _HAS_DND = False
+
+MODEL_ALIASES = {
+    "base.en": "ggml-base.en.bin",
+    "small.en": "ggml-small.en.bin",
+    "medium.en": "ggml-medium.en.bin",
+    "large-v3": "ggml-large-v3.bin",
+}
+DEFAULT_MODEL = "small.en"
+TRM_SUFFIXES = {".trm", ".ftr"}
+
+
+def tool_name(base: str) -> str:
+    return f"{base}.exe" if os.name == "nt" else base
+
+
+def available_models() -> list[str]:
+    models_dir = ROOT / "models"
+    found = [alias for alias, name in MODEL_ALIASES.items() if (models_dir / name).is_file()]
+    return found
+
+
+def missing_dependencies() -> list[str]:
+    missing: list[str] = []
+    if not (ROOT / "bin" / tool_name("ffmpeg")).is_file():
+        missing.append("ffmpeg")
+    if not (ROOT / "bin" / tool_name("whisper-cli")).is_file():
+        missing.append("whisper-cli")
+    if not available_models():
+        missing.append("a whisper model")
+    return missing
+
+
+def folder_has_trm(path: Path) -> bool:
+    if not path.is_dir():
+        return False
+    return any(p.suffix.lower() in TRM_SUFFIXES for p in path.iterdir() if p.is_file())
+
+
+def parse_drop(data: str) -> str | None:
+    """tkdnd hands paths as a possibly brace-wrapped, space-joined string."""
+    data = data.strip()
+    if not data:
+        return None
+    if data.startswith("{") and data.endswith("}"):
+        data = data[1:-1]
+    # First token only; a folder path won't be split if brace-wrapped.
+    return data.split("} {")[0].strip("{}").strip()
+
+
+class TranscriberApp:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.proc: subprocess.Popen[str] | None = None
+        self.log_queue: "queue.Queue[str | None]" = queue.Queue()
+        self.input_dir: Path | None = None
+        self.output_dir: Path | None = None
+
+        root.title("FTR / TRM Transcriber")
+        root.geometry("720x560")
+        root.minsize(620, 480)
+
+        self._build_ui()
+        self._poll_log()
+        self._check_setup()
+
+    # -- UI construction ----------------------------------------------------
+    def _build_ui(self) -> None:
+        pad = {"padx": 12, "pady": 6}
+        top = ttk.Frame(self.root)
+        top.pack(fill="x", **pad)
+
+        ttk.Label(
+            top, text="Transcribe For-The-Record (.trm) court recordings",
+            font=("Segoe UI", 13, "bold"),
+        ).pack(anchor="w")
+        ttk.Label(
+            top,
+            text="100% local - audio never leaves this computer.",
+            foreground="#446644",
+        ).pack(anchor="w")
+
+        # Drop / browse target
+        self.drop = tk.Label(
+            self.root,
+            text=self._drop_prompt(),
+            relief="ridge", borderwidth=2, height=5,
+            bg="#f0f4f8", fg="#334", cursor="hand2",
+            wraplength=660, justify="center",
+        )
+        self.drop.pack(fill="x", padx=12, pady=8)
+        self.drop.bind("<Button-1>", lambda _e: self._browse())
+        if _HAS_DND:
+            self.drop.drop_target_register(DND_FILES)
+            self.drop.dnd_bind("<<Drop>>", self._on_drop)
+
+        # Options row
+        opts = ttk.Frame(self.root)
+        opts.pack(fill="x", **pad)
+
+        ttk.Label(opts, text="Model:").grid(row=0, column=0, sticky="w")
+        self.model_var = tk.StringVar()
+        self.model_box = ttk.Combobox(opts, textvariable=self.model_var,
+                                       width=14, state="readonly")
+        self.model_box.grid(row=0, column=1, sticky="w", padx=(4, 20))
+
+        self.overwrite_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opts, text="Overwrite existing output",
+                        variable=self.overwrite_var).grid(row=0, column=2, sticky="w")
+
+        # Advanced (jobs / threads)
+        adv = ttk.LabelFrame(self.root, text="Advanced")
+        adv.pack(fill="x", padx=12, pady=4)
+        ttk.Label(adv, text="Parallel channels:").grid(row=0, column=0, sticky="w", padx=6, pady=4)
+        self.jobs_var = tk.IntVar(value=4)
+        ttk.Spinbox(adv, from_=1, to=8, width=5, textvariable=self.jobs_var).grid(
+            row=0, column=1, sticky="w")
+        ttk.Label(adv, text="Threads per channel:").grid(row=0, column=2, sticky="w", padx=6)
+        self.threads_var = tk.IntVar(value=6)
+        ttk.Spinbox(adv, from_=1, to=32, width=5, textvariable=self.threads_var).grid(
+            row=0, column=3, sticky="w")
+
+        # Action buttons
+        actions = ttk.Frame(self.root)
+        actions.pack(fill="x", **pad)
+        self.run_btn = ttk.Button(actions, text="Transcribe", command=self._start)
+        self.run_btn.pack(side="left")
+        self.cancel_btn = ttk.Button(actions, text="Cancel", command=self._cancel,
+                                     state="disabled")
+        self.cancel_btn.pack(side="left", padx=6)
+        self.open_btn = ttk.Button(actions, text="Open output folder",
+                                   command=self._open_output, state="disabled")
+        self.open_btn.pack(side="left", padx=6)
+
+        self.progress = ttk.Progressbar(self.root, mode="indeterminate")
+        self.progress.pack(fill="x", padx=12)
+
+        # Log
+        logframe = ttk.Frame(self.root)
+        logframe.pack(fill="both", expand=True, padx=12, pady=(4, 12))
+        self.log = tk.Text(logframe, height=12, wrap="word", state="disabled",
+                           bg="#101418", fg="#d8e0e8", font=("Consolas", 9))
+        scroll = ttk.Scrollbar(logframe, command=self.log.yview)
+        self.log.configure(yscrollcommand=scroll.set)
+        self.log.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+
+        self.status = ttk.Label(self.root, text="Ready", relief="sunken", anchor="w")
+        self.status.pack(fill="x", side="bottom")
+
+    def _drop_prompt(self) -> str:
+        if _HAS_DND:
+            return "Drop a folder of .trm files here\n(or click to browse)"
+        return "Click here to choose a folder of .trm files"
+
+    # -- Setup / model state ------------------------------------------------
+    def _check_setup(self) -> None:
+        missing = missing_dependencies()
+        models = available_models()
+        if models:
+            self.model_box["values"] = models
+            self.model_var.set(DEFAULT_MODEL if DEFAULT_MODEL in models else models[0])
+        if missing:
+            self.run_btn.state(["disabled"])
+            self._set_status("Setup required - run setup.bat")
+            messagebox.showwarning(
+                "Setup required",
+                "This tool still needs its offline engine installed:\n\n"
+                f"  Missing: {', '.join(missing)}\n\n"
+                "Close this window and run setup.bat once (it needs internet).\n"
+                "After that, the transcriber works entirely offline.",
+            )
+
+    # -- Input selection ----------------------------------------------------
+    def _browse(self) -> None:
+        chosen = filedialog.askdirectory(title="Choose a folder containing .trm files")
+        if chosen:
+            self._set_input(Path(chosen))
+
+    def _on_drop(self, event: "tk.Event") -> None:  # type: ignore[type-arg]
+        raw = parse_drop(event.data)
+        if raw:
+            self._set_input(Path(raw))
+
+    def _set_input(self, path: Path) -> None:
+        if not path.is_dir():
+            path = path.parent
+        if not folder_has_trm(path):
+            messagebox.showerror(
+                "No .trm files",
+                f"No .trm or .ftr files were found in:\n{path}\n\n"
+                "Choose the folder the distributor delivered.",
+            )
+            return
+        self.input_dir = path
+        count = sum(1 for p in path.iterdir()
+                    if p.is_file() and p.suffix.lower() in TRM_SUFFIXES)
+        self.drop.configure(
+            text=f"Selected: {path}\n{count} recording chunk(s) found",
+            bg="#e6f2e6",
+        )
+        self.open_btn.state(["disabled"])
+        self._set_status(f"Ready to transcribe {count} chunk(s)")
+
+    # -- Run pipeline -------------------------------------------------------
+    def _start(self) -> None:
+        if self.proc is not None:
+            return
+        if not self.input_dir:
+            messagebox.showinfo("Choose a folder first",
+                                "Drop or browse to a folder of .trm files.")
+            return
+        model = self.model_var.get() or DEFAULT_MODEL
+        self.output_dir = self.input_dir / "stt"
+
+        argv = [
+            sys.executable, str(ROOT / "trm_to_text.py"), str(self.input_dir),
+            "--model", model,
+            "--parallel-jobs", str(self.jobs_var.get()),
+            "--threads", str(self.threads_var.get()),
+        ]
+        if self.overwrite_var.get():
+            argv.append("--overwrite")
+
+        self._clear_log()
+        self._append_log(f"Transcribing: {self.input_dir}\nModel: {model}\n\n")
+        self._set_running(True)
+
+        threading.Thread(target=self._run_worker, args=(argv,), daemon=True).start()
+
+    def _run_worker(self, argv: list[str]) -> None:
+        creationflags = 0
+        startupinfo = None
+        if os.name == "nt":
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            startupinfo = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
+        try:
+            self.proc = subprocess.Popen(
+                argv, cwd=str(ROOT), stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, bufsize=1,
+                creationflags=creationflags, startupinfo=startupinfo,
+            )
+        except OSError as exc:
+            self.log_queue.put(f"\nFailed to start transcription: {exc}\n")
+            self.log_queue.put(None)
+            return
+
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            self.log_queue.put(line)
+        code = self.proc.wait()
+        self.log_queue.put(f"\n[exit code {code}]\n")
+        self.log_queue.put(None)  # sentinel: finished
+
+    # -- Log pump -----------------------------------------------------------
+    def _poll_log(self) -> None:
+        try:
+            while True:
+                item = self.log_queue.get_nowait()
+                if item is None:
+                    self._on_finished()
+                else:
+                    self._append_log(item)
+        except queue.Empty:
+            pass
+        self.root.after(100, self._poll_log)
+
+    def _on_finished(self) -> None:
+        code = self.proc.returncode if self.proc else 1
+        self.proc = None
+        self._set_running(False)
+        if code == 0:
+            self._set_status("Done")
+            self.open_btn.state(["!disabled"])
+            messagebox.showinfo(
+                "Transcription complete",
+                f"Transcripts written to:\n{self.output_dir}\n\n"
+                "The merged transcript is under the 'merged' folder.",
+            )
+        else:
+            self._set_status(f"Failed (exit {code})")
+            messagebox.showerror(
+                "Transcription failed",
+                "The run did not finish successfully. See the log for details.",
+            )
+
+    def _cancel(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            self._append_log("\nCancelling...\n")
+
+    # -- Small UI helpers ---------------------------------------------------
+    def _set_running(self, running: bool) -> None:
+        if running:
+            self.run_btn.state(["disabled"])
+            self.cancel_btn.state(["!disabled"])
+            self.open_btn.state(["disabled"])
+            self.progress.start(12)
+            self._set_status("Transcribing...")
+        else:
+            self.run_btn.state(["!disabled"])
+            self.cancel_btn.state(["disabled"])
+            self.progress.stop()
+
+    def _open_output(self) -> None:
+        if not self.output_dir or not self.output_dir.is_dir():
+            messagebox.showinfo("No output yet", "Run a transcription first.")
+            return
+        target = str(self.output_dir)
+        try:
+            if os.name == "nt":
+                os.startfile(target)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", target])
+            else:
+                subprocess.Popen(["xdg-open", target])
+        except OSError as exc:
+            messagebox.showerror("Could not open folder", str(exc))
+
+    def _set_status(self, text: str) -> None:
+        self.status.configure(text=text)
+
+    def _clear_log(self) -> None:
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.configure(state="disabled")
+
+    def _append_log(self, text: str) -> None:
+        self.log.configure(state="normal")
+        self.log.insert("end", text)
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+
+def main() -> int:
+    root = TkinterDnD.Tk() if _HAS_DND else tk.Tk()
+    TranscriberApp(root)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,27 @@
+# --- Sensitive: never commit court recordings or their extracts ---
+/trm/
+/nonteamstrm/
+*.trm
+*.ftr
+*.doc
+*.docx
+
+# --- Downloaded at setup time (setup_deps.py), not source ---
+/bin/
+/models/
+/vendor/
+.setup_complete.json
+.setup_downloads/
+*.part
+
+# --- Generated transcription output ---
+/**/stt/
+timing.json
+
+# --- Python / venv / OS cruft ---
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
