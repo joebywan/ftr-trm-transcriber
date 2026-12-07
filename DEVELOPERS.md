@@ -53,6 +53,15 @@ flow tests stub out tkinter.
 2. On GitHub, create a release whose tag is that version with a leading `v`
    (`v1.0.1`) and publish it.
 
+The `Release zip` GitHub Action then attaches **`FTR-TRM-Transcriber.zip`**
+to the release: what users download, via the link in the user docs
+(`releases/latest/download/FTR-TRM-Transcriber.zip`). Check it appears under
+the release's Assets. Keep the name: the docs link to it.
+
+What goes in that zip (and in GitHub's source archive, which the updater
+uses) is controlled by `export-ignore` in `.gitattributes`: developer files
+such as `tests/` and this guide are left out.
+
 Running apps then offer the update and, if the user agrees, download and
 install it themselves; `update.bat` does the same from outside the app.
 

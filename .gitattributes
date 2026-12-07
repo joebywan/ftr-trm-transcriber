@@ -1,2 +1,13 @@
 # Windows cmd.exe mis-handles labels (call :x / goto) in LF-only batch files.
 *.bat text eol=crlf
+
+# Not part of the download users get (release zip / GitHub source archive).
+.gitattributes export-ignore
+.gitignore export-ignore
+.github export-ignore
+tests export-ignore
+DEVELOPERS.md export-ignore
+FTR_TRM_CONVERTER.md export-ignore
+FTR_TRM_STT_PIPELINE.md export-ignore
+FTR_TRM_STT_PIPELINE_HANDOFF.md export-ignore
+ftr_trm_benchmark_models.py export-ignore

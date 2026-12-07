@@ -1,0 +1,24 @@
+# When a release is published, attach FTR-TRM-Transcriber.zip: the files users
+# need (see export-ignore in .gitattributes), at the top level of the zip so
+# "Extract All" gives one folder. The docs link to
+# releases/latest/download/FTR-TRM-Transcriber.zip, so keep this name.
+name: Release zip
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  attach-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build FTR-TRM-Transcriber.zip
+        run: git archive --format=zip -o FTR-TRM-Transcriber.zip HEAD
+      - name: Attach to the release
+        run: gh release upload "$GITHUB_REF_NAME" FTR-TRM-Transcriber.zip --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

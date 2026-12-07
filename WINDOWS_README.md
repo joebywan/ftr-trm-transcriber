@@ -19,12 +19,19 @@ recordings never leave the machine.
 
 ## First-time setup (once, needs internet)
 
-1. Double-click **`setup.bat`**.
-2. Leave it running. It downloads and installs, next to these files:
+1. Download the transcriber:
+   <https://github.com/joebywan/ftr-trm-transcriber/releases/latest/download/FTR-TRM-Transcriber.zip>
+2. Right-click the downloaded **`FTR-TRM-Transcriber.zip`**, choose
+   **Extract All...**, pick where to keep it (for example your Documents
+   folder), then click **Extract**. Windows opens the extracted
+   **`FTR-TRM-Transcriber`** folder: this is your transcriber folder. Use it
+   from now on (not the zip).
+3. In that folder, double-click **`setup.bat`**.
+4. Leave it running. It downloads and installs, next to these files:
    - `bin\ffmpeg.exe`, `bin\ffprobe.exe` - audio conversion
    - `bin\whisper-cli.exe` (+ engine DLLs) - speech-to-text
    - `models\ggml-small.en.bin` - the speech model (~465 MB)
-3. When it says **"Setup complete"**, you are done. You can now disconnect
+5. When it says **"Setup complete"**, you are done. You can now disconnect
    from the internet permanently if you like.
 
 Setup is safe to re-run; it skips anything already downloaded. To confirm the
@@ -97,13 +104,11 @@ nothing large is downloaded again.
 ### Updating a copy without update.bat
 
 1. Close the transcriber window.
-2. Go to the latest release page:
-   <https://github.com/joebywan/ftr-trm-transcriber/releases/latest>.
-   Under **Assets**, click **Source code (zip)** to download it.
-3. Right-click the downloaded zip, choose **Extract All...**, then **Extract**.
-4. Open the extracted folder, then the one folder inside it (named like
-   `ftr-trm-transcriber-1.0.1`). Select everything in it (**Ctrl+A**) and
-   copy it (**Ctrl+C**).
+2. Download the latest version:
+   <https://github.com/joebywan/ftr-trm-transcriber/releases/latest/download/FTR-TRM-Transcriber.zip>
+3. Right-click the downloaded **`FTR-TRM-Transcriber.zip`**, choose
+   **Extract All...**, then **Extract**. Windows opens the extracted folder.
+4. In that folder, select everything (**Ctrl+A**) and copy it (**Ctrl+C**).
 5. Open your existing transcriber folder (the one containing `run.bat`) and
    paste (**Ctrl+V**). When Windows asks, choose
    **Replace the files in the destination**.

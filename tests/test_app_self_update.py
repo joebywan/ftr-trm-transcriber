@@ -73,6 +73,8 @@ class SelfUpdateFlowTests(unittest.TestCase):
             dest.write_bytes(self.zip_path.read_bytes())
         self.patches = [
             mock.patch.object(self.app_mod, "ROOT", self.install),
+            # Independent of the repo's real version.py: the install is 1.0.0.
+            mock.patch.object(self.app_mod, "APP_VERSION", "1.0.0"),
             mock.patch.object(self.app_mod, "messagebox", mock.MagicMock()),
             mock.patch.object(self.app_mod.threading, "Thread", _SyncThread),
             # Fake only the app's own `subprocess` name (used to relaunch); the
