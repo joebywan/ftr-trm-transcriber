@@ -83,40 +83,18 @@ across the whole session.
 
 ## Updating
 
-When a newer version is published, the transcriber shows an
-**"Update available"** message when it opens. Updating needs internet, and it
-keeps your speech engine, models and settings, so nothing large is downloaded
-again.
+Updating needs internet. It keeps your speech engine, models and settings, so
+nothing large is downloaded again.
 
-### From the app (recommended)
+**First, check your transcriber folder** (the one containing `run.bat`):
 
-1. In the **"Update available"** message, click **Yes**.
-2. The update downloads and installs; progress shows in the log. (It waits
-   if a transcription is running, and offers the update again next time.)
-3. When it says **"Update installed"**, click **OK**. The transcriber closes
-   and reopens on the new version.
+- **No `update.bat` in it?** Your copy can't update itself yet. Follow
+  [Updating a copy without update.bat](#updating-a-copy-without-updatebat)
+  below, once. After that, it updates itself.
+- **`update.bat` is there?** Use [From the app](#from-the-app) or
+  [With update.bat](#with-updatebat).
 
-Click **No** to skip; you'll be asked again the next time it opens. If the
-update can't finish (for example, no internet), it says so and the current
-version keeps working.
-
-### With `update.bat`
-
-To update at any time without opening the app:
-
-1. Close the transcriber window.
-2. Double-click **`update.bat`** (in the same folder as `run.bat`).
-3. It shows the version it found and asks *"Install it now?"*. Press **Enter**.
-4. Wait for **"Update complete"**, press any key, then double-click
-   **`run.bat`** as usual.
-
-If it says you already have the latest version, there is nothing to do. If the
-download fails, nothing in the folder has been changed; just try again later.
-
-### By hand (older copies)
-
-Copies installed before self-updating existed need to be updated by hand
-once. After that, the app updates itself.
+### Updating a copy without update.bat
 
 1. Close the transcriber window.
 2. Go to the latest release page:
@@ -135,6 +113,38 @@ once. After that, the app updates itself.
 Paste into your **existing** folder. Don't run the new copy from a separate
 folder: it would have to download the speech engine and model (~465 MB)
 again.
+
+### From the app
+
+When a newer version is published, the transcriber shows an
+**"Update available"** message when it opens.
+
+1. Click **Yes**.
+2. The update downloads and installs; progress shows in the log. (It waits
+   if a transcription is running, and offers the update again next time.)
+3. When it says **"Update installed"**, click **OK**. The transcriber closes
+   and reopens on the new version.
+
+Click **No** to skip; you'll be asked again the next time it opens. If the
+update can't finish (for example, no internet), it says so and the current
+version keeps working.
+
+Some copies that have `update.bat` show an older message instead, asking you
+to close the window and double-click `update.bat`. Do that: it installs the
+version that updates itself.
+
+### With update.bat
+
+To update at any time without opening the app:
+
+1. Close the transcriber window.
+2. Double-click **`update.bat`**.
+3. It shows the version it found and asks *"Install it now?"*. Press **Enter**.
+4. Wait for **"Update complete"**, press any key, then double-click
+   **`run.bat`** as usual.
+
+If it says you already have the latest version, there is nothing to do. If the
+download fails, nothing in the folder has been changed; just try again later.
 
 ---
 

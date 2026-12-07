@@ -1,64 +1,33 @@
 # FTR / TRM Transcriber
 
-Convert For-The-Record `.trm` / `.ftr` court recordings into text, **fully
-locally**. The internet is used only once, during setup, to download the
-speech engine and a model. After that everything runs offline, so recordings
-never leave the machine.
+Turn For-The-Record `.trm` / `.ftr` court recordings into text on a Windows
+PC. Transcription runs on your own computer; after a one-time setup it works
+without internet.
 
-The bundled/downloaded binaries and the whisper models are **not** stored in
-this repository — `setup_deps.py` fetches them on first run.
+## Getting started
 
-## Quick start (Windows)
+1. Install [Python 3](https://www.python.org/downloads/windows/) once. On the
+   first installer screen, tick **Add python.exe to PATH**.
+2. Double-click **`setup.bat`**. It downloads the speech engine and model
+   (internet needed this once).
+3. Double-click **`run.bat`** to open the transcriber. Drop in a folder of
+   `.trm` files, click **Transcribe**, then **Open output folder**.
 
-1. Install [Python 3](https://www.python.org/downloads/windows/) once (tick
-   *Add python.exe to PATH*).
-2. Double-click **`setup.bat`** — downloads `ffmpeg`, `whisper.cpp` and the
-   `small.en` model (internet needed this once).
-3. Double-click **`run.bat`** — opens the drag-and-drop app. Drop a folder of
-   `.trm` files, click **Transcribe**, open the output folder.
+The [Windows guide](WINDOWS_README.md) covers everything step by step: where
+transcripts go, choosing a more accurate model, long recordings, and what to
+do if something goes wrong.
 
-Full guide: [WINDOWS_README.md](WINDOWS_README.md).
+## Updating
 
-## Command line (any platform)
+When a new version is out, the transcriber tells you when it opens and can
+install it for you; just click **Yes**.
 
-```bash
-python3 trm_to_text.py <folder-of-trm-files>
-```
+**If your transcriber folder has no `update.bat` file**, your copy can't
+update itself yet. Update it by hand once:
+[Updating a copy without update.bat](WINDOWS_README.md#updating-a-copy-without-updatebat).
+After that, it updates itself.
 
-Outputs land under `<folder>/stt/` — per-channel transcripts plus a merged,
-channel-labelled session transcript (`merged/<name>_merged_postprocessed.txt`).
-Recordings longer than 15 minutes are automatically split into ≤15-minute
-sections (with a transcript per section, correct global timestamps, and a
-recombined per-channel transcript); tune with `--section-minutes N`.
+## Getting help
 
-## How it works
-
-| Component | Role |
-|---|---|
-| `ftr_trm_converter.py` | Decode `.trm` chunks → split-channel FLAC (ffmpeg) |
-| `ftr_trm_transcribe.py` | Run whisper.cpp per channel, merge transcripts |
-| `trm_to_text.py` | One-step convert + transcribe wrapper |
-| `trm_stt_app.py` | Drag-and-drop desktop GUI (Tkinter) |
-| `run_log.py` | GUI helper: appends each run's output to `<folder>/stt/run.log` |
-| `setup_deps.py` | One-time online download of the offline runtime |
-
-More detail: [FTR_TRM_STT_PIPELINE.md](FTR_TRM_STT_PIPELINE.md) and
-[FTR_TRM_CONVERTER.md](FTR_TRM_CONVERTER.md).
-
-## Privacy
-
-Only `setup_deps.py` (via `setup.bat`) uses the network. The converter,
-transcriber and GUI make no network calls — all processing is on-device.
-Court audio and generated transcripts are gitignored and never committed.
-
-## Releasing an update
-
-1. Bump `APP_VERSION` in `version.py` (e.g. `1.0.1`) and push.
-2. On GitHub, create a release whose tag is that version with a leading `v`
-   (`v1.0.1`) and publish it.
-
-Running apps then show "Update available" and, if the user agrees, download
-and install it themselves (or `update.bat` does; see WINDOWS_README.md,
-*Updating*). The tag must match `version.py`: if the
-tag is higher than the code's version, updated installs keep being offered
-the same update.
+If a transcription fails, send the **`run.log`** file from the `stt` folder
+inside the folder you transcribed. It records everything the transcriber did.
