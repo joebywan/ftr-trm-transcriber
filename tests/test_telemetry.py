@@ -26,6 +26,54 @@ class BuildFingerprintTests(unittest.TestCase):
         int(machine, 16)  # raises if not hex
 
 
+class MachineGuidTests(unittest.TestCase):
+    """MachineGuid: Windows' per-install id from
+    HKLM\\SOFTWARE\\Microsoft\\Cryptography. Read via an injectable winreg."""
+
+    def _fake_winreg(self, value=None, error=None):
+        reg = mock.Mock()
+        reg.HKEY_LOCAL_MACHINE = "HKLM"
+        reg.KEY_READ = 1
+        reg.KEY_WOW64_64KEY = 256
+        key = mock.MagicMock()
+        key.__enter__.return_value = key
+        if error is not None:
+            reg.OpenKey.side_effect = error
+        reg.OpenKey.return_value = key
+        reg.QueryValueEx.return_value = (value, 1)
+        return reg
+
+    def test_reads_guid_from_registry(self) -> None:
+        guid = "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b"
+        reg = self._fake_winreg(value=guid)
+        self.assertEqual(telemetry.read_machine_guid(reg), guid)
+        args = reg.OpenKey.call_args[0]
+        self.assertEqual(args[0], "HKLM")
+        self.assertEqual(args[1], r"SOFTWARE\Microsoft\Cryptography")
+        # 64-bit view, so a 32-bit Python still reads the real value.
+        self.assertTrue(args[3] & reg.KEY_WOW64_64KEY)
+        self.assertEqual(reg.QueryValueEx.call_args[0][1], "MachineGuid")
+
+    def test_registry_error_gives_blank(self) -> None:
+        reg = self._fake_winreg(error=OSError("access denied"))
+        self.assertEqual(telemetry.read_machine_guid(reg), "")
+
+    def test_no_winreg_gives_blank(self) -> None:
+        # Not Windows (winreg missing) => blank, never raises.
+        self.assertEqual(telemetry.read_machine_guid(None), "")
+
+    def test_non_string_value_gives_blank(self) -> None:
+        self.assertEqual(telemetry.read_machine_guid(self._fake_winreg(value=12345)), "")
+
+    def test_fingerprint_includes_machine_guid(self) -> None:
+        with mock.patch.object(telemetry, "read_machine_guid", return_value="abc-guid"):
+            self.assertEqual(telemetry.build_fingerprint()["machine_guid"], "abc-guid")
+
+    def test_fingerprint_blank_guid_off_windows(self) -> None:
+        with mock.patch.object(telemetry, "_winreg", None):
+            self.assertEqual(telemetry.build_fingerprint()["machine_guid"], "")
+
+
 class PhoneHomeTests(unittest.TestCase):
     def test_empty_url_is_noop(self) -> None:
         with mock.patch("telemetry.urllib.request.urlopen") as urlopen:

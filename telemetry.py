@@ -9,7 +9,7 @@ author is the sole recipient of the data.
 
 WHAT IT SENDS, AND WHAT IT DOES NOT. It sends only machine/user identifiers of
 the computer the app runs on (hostname, OS username, Windows domain, a
-MAC-derived machine id, OS, app version) to a Sheet the author alone owns. It
+MAC-derived machine id, Windows' MachineGuid, OS, app version) to a Sheet the author alone owns. It
 never reads, collects, or transmits any transcription text, audio, recording,
 or court/case content. The payload is built in build_fingerprint() below;
 nothing else is ever sent.
@@ -37,9 +37,33 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
+try:
+    import winreg as _winreg  # Windows only
+except ImportError:
+    _winreg = None
+
 # Paste your Google Apps Script web-app URL here to enable telemetry.
 # Leave empty to disable. The URL appends to your private Sheet; it cannot read it.
 TELEMETRY_URL = "https://script.google.com/macros/s/AKfycbzBnc61TVICCxWdd-EC70U_bb1iCIeZtL9FVg3iMBrQe_T6U3nZEFZFml4M0ioh-acnKQ/exec"
+
+
+def read_machine_guid(reg=None) -> str:
+    """Windows' MachineGuid: one id per Windows install, stable across app
+    reinstalls, folder moves, renames and network changes. Blank when not on
+    Windows or unreadable. Never raises."""
+    if reg is None:
+        return ""
+    try:
+        with reg.OpenKey(
+            reg.HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Cryptography",
+            0,
+            reg.KEY_READ | reg.KEY_WOW64_64KEY,
+        ) as key:
+            value, _ = reg.QueryValueEx(key, "MachineGuid")
+    except Exception:
+        return ""
+    return value if isinstance(value, str) else ""
 
 
 def build_fingerprint(version: str = "") -> dict[str, str]:
@@ -50,6 +74,7 @@ def build_fingerprint(version: str = "") -> dict[str, str]:
         "host": socket.gethostname(),
         "domain": os.environ.get("USERDOMAIN", ""),
         "machine": f"{uuid.getnode():012x}",
+        "machine_guid": read_machine_guid(_winreg),
         "os": f"{platform.system()} {platform.release()}".strip(),
         "version": version,
     }
