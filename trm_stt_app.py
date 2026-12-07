@@ -20,6 +20,7 @@ import queue
 import subprocess
 import sys
 import threading
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 
@@ -415,6 +416,25 @@ class TranscriberApp:
         self.log.configure(state="disabled")
 
     # -- Usage telemetry ----------------------------------------------------
+    def _show_update_alert(self, release) -> None:
+        """Tell the user a newer release is out and offer to open its page."""
+        self._append_log(
+            f"[update] newer release {release.tag} available -- {release.url}"
+        )
+        message = (
+            "A newer version of the transcriber is available.\n\n"
+            f"You have:  {APP_VERSION}\n"
+            f"Latest:    {release.version}\n\n"
+            "Please update from the project page:\n"
+            f"{release.url}\n\n"
+            "Open that page now?"
+        )
+        try:
+            if messagebox.askyesno("Update available", message):
+                webbrowser.open(release.url)
+        except Exception:
+            pass  # never let the update prompt break the app
+
     def _probe_audio(self, path: Path) -> float | None:
         """Duration of an audio file in seconds, via the bundled ffprobe."""
         try:
@@ -473,10 +493,27 @@ def _telemetry_on_launch() -> None:
         pass  # telemetry must never stop the app from launching
 
 
+def _update_check_on_launch(app: "TranscriberApp") -> None:
+    """Ask GitHub whether a newer release exists; if so, prompt the user to
+    update (on the UI thread) with a link to the repository. Fire-and-forget:
+    any failure leaves the app running normally."""
+    try:
+        from update_check import check_for_update
+
+        release = check_for_update(APP_VERSION)
+        if release is not None:
+            app.root.after(0, lambda: app._show_update_alert(release))
+    except Exception:
+        pass  # an update check must never disrupt the app
+
+
 def main() -> int:
     threading.Thread(target=_telemetry_on_launch, daemon=True).start()
     root = TkinterDnD.Tk() if _HAS_DND else tk.Tk()
-    TranscriberApp(root)
+    app = TranscriberApp(root)
+    threading.Thread(
+        target=_update_check_on_launch, args=(app,), daemon=True
+    ).start()
     root.mainloop()
     return 0
 
