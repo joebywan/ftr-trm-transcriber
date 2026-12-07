@@ -9,8 +9,8 @@ A minimal Tkinter GUI for court transcribers on Windows:
     4. Open the output folder when it finishes.
 
 It runs the existing local pipeline (trm_to_text.py -> ftr_trm_transcribe.py)
-as a subprocess and streams its log into the window. Everything is local and
-offline; the only step that ever touches the internet is setup_deps.py.
+as a subprocess and streams its log into the window. Transcription is local and
+works without internet once setup_deps.py has downloaded the engine.
 """
 
 from __future__ import annotations

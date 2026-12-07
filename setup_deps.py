@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One-time online setup for the FTR/TRM Transcriber.
 
-This is the ONLY part of the tool that uses the internet. It downloads the
+Needs the internet. It downloads the
 Windows runtime dependencies once and lays them out next to the scripts:
 
     bin\\ffmpeg.exe

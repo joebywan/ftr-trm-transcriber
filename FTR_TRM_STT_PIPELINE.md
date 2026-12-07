@@ -82,8 +82,8 @@ trm_stt_app.py   (launched by run.bat)
 Windows setup is now download-based instead of a PyInstaller build. On the
 target machine, `setup.bat` runs `setup_deps.py`, which fetches `ffmpeg.exe`,
 `ffprobe.exe`, `whisper-cli.exe` (+ DLLs) and a whisper.cpp model into `bin\`
-and `models\`. This is the only step that uses the internet; afterwards the
-transcriber runs fully offline. Then `run.bat` opens the GUI. See
+and `models\`. This step needs the internet; afterwards transcription works
+without it. Then `run.bat` opens the GUI. See
 `WINDOWS_README.md` for the end-user guide.
 
 ## Local Whisper Install
@@ -179,7 +179,7 @@ On a Windows x64 machine with Python 3 installed, from this folder:
 setup.bat
 ```
 
-`setup.bat` runs `setup_deps.py`, which downloads (internet used once only):
+`setup.bat` runs `setup_deps.py`, which downloads (needs internet):
 
 ```text
 bin\ffmpeg.exe
@@ -188,7 +188,7 @@ bin\whisper-cli.exe   (+ ggml / whisper DLLs)
 models\ggml-small.en.bin
 ```
 
-and writes `.setup_complete.json`. After that the tool is fully offline. Launch
+and writes `.setup_complete.json`. After that transcription works without internet. Launch
 the drag-and-drop GUI with `run.bat`. To pre-stage an air-gapped machine, run
 setup on a connected PC and copy the whole folder (including `bin\` and
 `models\`) across.

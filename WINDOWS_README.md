@@ -1,9 +1,9 @@
 # FTR / TRM Transcriber - Windows Guide
 
 Turn For-The-Record `.trm` court recordings into text on a Windows PC.
-Everything runs **locally**. The internet is used **once**, during setup, to
-download the speech engine. After that the tool works fully offline, so
-recordings never leave the machine.
+Everything runs **locally**, so recordings never leave the machine. Setup
+needs the internet to download the speech engine; after that, transcribing
+works without an internet connection.
 
 ---
 
@@ -13,7 +13,7 @@ recordings never leave the machine.
 - **Python 3** installed once. Get it from
   <https://www.python.org/downloads/windows/> and, on the first installer
   screen, tick **"Add python.exe to PATH"**.
-- An internet connection **for setup only**.
+- An internet connection for setup and for updates.
 
 ---
 
