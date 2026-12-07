@@ -44,6 +44,7 @@ except Exception:  # pragma: no cover - absence is expected on a bare install
     _HAS_DND = False
 
 from run_log import RunLog
+from version import APP_VERSION
 
 MODEL_ALIASES = {
     "base.en": "ggml-base.en.bin",
@@ -52,7 +53,6 @@ MODEL_ALIASES = {
     "large-v3": "ggml-large-v3.bin",
 }
 DEFAULT_MODEL = "small.en"
-APP_VERSION = "1.0.0"
 TRM_SUFFIXES = {".trm", ".ftr"}
 
 
@@ -425,9 +425,10 @@ class TranscriberApp:
             "A newer version of the transcriber is available.\n\n"
             f"You have:  {APP_VERSION}\n"
             f"Latest:    {release.version}\n\n"
-            "Please update from the project page:\n"
-            f"{release.url}\n\n"
-            "Open that page now?"
+            "To update: close this window, then double-click update.bat\n"
+            "in the transcriber folder (see WINDOWS_README.md, Updating).\n\n"
+            f"Release page: {release.url}\n\n"
+            "Open the release page now?"
         )
         try:
             if messagebox.askyesno("Update available", message):

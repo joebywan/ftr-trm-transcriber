@@ -81,6 +81,51 @@ across the whole session.
 
 ---
 
+## Updating
+
+When a newer version is published, the transcriber shows an
+**"Update available"** message when it opens. Updating needs internet, and it
+keeps your speech engine, models and settings, so nothing large is downloaded
+again.
+
+### The easy way: `update.bat`
+
+1. Close the transcriber window.
+2. Double-click **`update.bat`** (in the same folder as `run.bat`).
+3. It shows the version it found and asks *"Install it now?"*. Press **Enter**.
+4. It downloads the new version, replaces the program files, then runs setup
+   to fetch anything new. Wait for **"Update complete"**, then press any key.
+5. Double-click **`run.bat`** as usual.
+
+If it says you already have the latest version, there is nothing to do. If the
+download fails, nothing in the folder has been changed; just try again later.
+
+### By hand (if your folder has no `update.bat`)
+
+Copies installed before `update.bat` existed need to be updated by hand once.
+After that, `update.bat` is included.
+
+1. Close the transcriber window.
+2. Open the latest release page: click **Yes** in the "Update available"
+   message, or go to
+   <https://github.com/joebywan/ftr-trm-transcriber/releases/latest>.
+   Under **Assets**, click **Source code (zip)** to download it.
+3. Right-click the downloaded zip, choose **Extract All...**, then **Extract**.
+4. Open the extracted folder, then the one folder inside it (named like
+   `ftr-trm-transcriber-1.0.1`). Select everything in it (**Ctrl+A**) and
+   copy it (**Ctrl+C**).
+5. Open your existing transcriber folder (the one containing `run.bat`) and
+   paste (**Ctrl+V**). When Windows asks, choose
+   **Replace the files in the destination**.
+6. Double-click **`setup.bat`** to fetch anything the new version needs, then
+   use **`run.bat`** as usual.
+
+Paste into your **existing** folder. Don't run the new copy from a separate
+folder: it would have to download the speech engine and model (~465 MB)
+again.
+
+---
+
 ## Tips
 
 - **Speed vs. accuracy:** `small.en` is fast; `medium.en` and `large-v3` are

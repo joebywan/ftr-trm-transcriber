@@ -50,3 +50,14 @@ More detail: [FTR_TRM_STT_PIPELINE.md](FTR_TRM_STT_PIPELINE.md) and
 Only `setup_deps.py` (via `setup.bat`) uses the network. The converter,
 transcriber and GUI make no network calls — all processing is on-device.
 Court audio and generated transcripts are gitignored and never committed.
+
+## Releasing an update
+
+1. Bump `APP_VERSION` in `version.py` (e.g. `1.0.1`) and push.
+2. On GitHub, create a release whose tag is that version with a leading `v`
+   (`v1.0.1`) and publish it.
+
+Running apps then show "Update available", and `update.bat` installs it
+(see WINDOWS_README.md, *Updating*). The tag must match `version.py`: if the
+tag is higher than the code's version, updated installs keep being offered
+the same update.
