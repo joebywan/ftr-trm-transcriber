@@ -23,8 +23,8 @@ class RunLog:
         self.error = error
 
     @classmethod
-    def open(cls, output_dir: Path) -> "RunLog":
-        path = Path(output_dir) / LOG_NAME
+    def open(cls, output_dir: Path, filename: str = LOG_NAME) -> "RunLog":
+        path = Path(output_dir) / filename
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             fh = open(path, "a", encoding="utf-8", errors="replace")

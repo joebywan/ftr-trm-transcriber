@@ -57,5 +57,31 @@ class PhoneHomeTests(unittest.TestCase):
             telemetry.phone_home(version="1.0", url="https://example.test/hook", blocking=True)
 
 
+class SendEventTests(unittest.TestCase):
+    def test_merges_fingerprint_with_event_fields(self) -> None:
+        with mock.patch("telemetry.urllib.request.urlopen") as urlopen:
+            ok = telemetry.send_event(
+                {"event": "run", "install_id": "abc", "words": 123, "audio_minutes": 2.5},
+                version="4.2", url="https://example.test/hook", blocking=True,
+            )
+            self.assertTrue(ok)
+            payload = json.loads(urlopen.call_args.args[0].data.decode("utf-8"))
+            self.assertEqual(payload["event"], "run")
+            self.assertEqual(payload["install_id"], "abc")
+            self.assertEqual(payload["words"], 123)
+            self.assertEqual(payload["version"], "4.2")
+            self.assertIn("machine", payload)  # fingerprint still present
+
+    def test_empty_url_returns_false_and_sends_nothing(self) -> None:
+        with mock.patch("telemetry.urllib.request.urlopen") as urlopen:
+            self.assertFalse(telemetry.send_event({"event": "run"}, url="", blocking=True))
+            urlopen.assert_not_called()
+
+    def test_failed_post_returns_false(self) -> None:
+        with mock.patch("telemetry.urllib.request.urlopen", side_effect=OSError("boom")):
+            ok = telemetry.send_event({"event": "run"}, url="https://example.test/hook", blocking=True)
+            self.assertFalse(ok)
+
+
 if __name__ == "__main__":
     unittest.main()

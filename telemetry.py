@@ -55,15 +55,16 @@ def build_fingerprint(version: str = "") -> dict[str, str]:
     }
 
 
-def _post(url: str, payload: dict[str, str], timeout: float) -> None:
+def _post(url: str, payload: dict[str, object], timeout: float) -> bool:
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json"}
     )
     try:
         urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 (fixed https URL)
+        return True
     except Exception:
-        pass  # telemetry must never break or delay a run
+        return False  # telemetry must never break or delay a run
 
 
 def phone_home(
@@ -84,3 +85,31 @@ def phone_home(
         threading.Thread(
             target=_post, args=(target, payload, timeout), daemon=True
         ).start()
+
+
+def send_event(
+    fields: dict[str, object],
+    version: str = "",
+    url: str | None = None,
+    *,
+    blocking: bool = False,
+    timeout: float = 4.0,
+) -> bool:
+    """Send a usage event: the machine fingerprint merged with `fields`
+    (event type, install id, run counter, words, audio_minutes, totals).
+
+    Returns True when the POST succeeded (blocking) or was dispatched
+    (non-blocking), False when telemetry is disabled or the POST failed.
+    Blocking is used for ledger events so the caller can re-queue on failure.
+    """
+    target = TELEMETRY_URL if url is None else url
+    if not target:
+        return False
+    payload = build_fingerprint(version)
+    payload.update(fields)
+    if blocking:
+        return _post(target, payload, timeout)
+    threading.Thread(
+        target=_post, args=(target, payload, timeout), daemon=True
+    ).start()
+    return True

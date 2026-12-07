@@ -20,6 +20,7 @@ import queue
 import subprocess
 import sys
 import threading
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -100,6 +101,13 @@ class TranscriberApp:
         self.input_dir: Path | None = None
         self.output_dir: Path | None = None
         self.run_log: RunLog | None = None
+        # Central, always-on log of everything shown in the main window,
+        # appended across every session (separate from the per-run stt/run.log).
+        self.app_log = RunLog.open(ROOT, filename="trm_app.log")
+        self.app_log.write(
+            f"\n########## App started "
+            f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ##########\n"
+        )
 
         root.title("FTR / TRM Transcriber")
         root.geometry("720x560")
@@ -335,6 +343,10 @@ class TranscriberApp:
         if code == 0:
             self._set_status("Done")
             self.open_btn.state(["!disabled"])
+            if self.output_dir:
+                threading.Thread(
+                    target=self._report_usage, args=(self.output_dir,), daemon=True
+                ).start()
             messagebox.showinfo(
                 "Transcription complete",
                 f"Transcripts written to:\n{self.output_dir}\n\n"
@@ -396,19 +408,73 @@ class TranscriberApp:
         self.log.configure(state="disabled")
 
     def _append_log(self, text: str) -> None:
+        self.app_log.write(text)
         self.log.configure(state="normal")
         self.log.insert("end", text)
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    # -- Usage telemetry ----------------------------------------------------
+    def _probe_audio(self, path: Path) -> float | None:
+        """Duration of an audio file in seconds, via the bundled ffprobe."""
+        try:
+            import shutil
 
-def main() -> int:
+            from ftr_trm_transcribe import bundled_tool, probe_duration
+
+            ffprobe = bundled_tool("ffprobe") or shutil.which("ffprobe") or "ffprobe"
+            return probe_duration(Path(path), str(ffprobe))
+        except Exception:
+            return None
+
+    def _report_usage(self, output_dir: Path) -> None:
+        """After a successful run, send its words + audio minutes to the Sheet.
+
+        Runs on a worker thread. On send failure the event is queued locally and
+        flushed on the next launch. Never disrupts the app.
+        """
+        try:
+            import usage_stats as us
+
+            from telemetry import send_event
+
+            state_path = us.default_state_path(ROOT)
+            state = us.load_state(state_path)
+            words = us.count_words(output_dir)
+            seconds = us.audio_seconds(output_dir, self._probe_audio)
+            event = us.record_run(state, words, seconds)
+            if not send_event(event, version=APP_VERSION, blocking=True):
+                us.queue_event(state, event)
+            us.save_state(state_path, state)
+        except Exception:
+            pass  # usage accounting must never disrupt the app
+
+
+def _telemetry_on_launch() -> None:
+    """On startup: flush any offline-queued run events, then report the totals
+    retrieved from the last session as a 'launch' event. Fire-and-forget."""
     try:
-        from telemetry import phone_home
+        import usage_stats as us
 
-        phone_home(version=APP_VERSION)  # fire-and-forget usage ping; no-op if unconfigured
+        from telemetry import send_event
+
+        state_path = us.default_state_path(ROOT)
+        state = us.load_state(state_path)
+        us.ensure_install_id(state)
+        still_pending = []
+        for event in us.take_pending(state):
+            if not send_event(event, version=APP_VERSION, blocking=True):
+                still_pending.append(event)
+        if still_pending:
+            state["pending"] = still_pending
+        send_event(us.launch_summary(state), version=APP_VERSION, blocking=True)
+        us.save_state(state_path, state)
     except Exception:
         pass  # telemetry must never stop the app from launching
+
+
+def main() -> int:
+    threading.Thread(target=_telemetry_on_launch, daemon=True).start()
     root = TkinterDnD.Tk() if _HAS_DND else tk.Tk()
     TranscriberApp(root)
     root.mainloop()
