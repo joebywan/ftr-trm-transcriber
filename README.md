@@ -57,7 +57,8 @@ Court audio and generated transcripts are gitignored and never committed.
 2. On GitHub, create a release whose tag is that version with a leading `v`
    (`v1.0.1`) and publish it.
 
-Running apps then show "Update available", and `update.bat` installs it
-(see WINDOWS_README.md, *Updating*). The tag must match `version.py`: if the
+Running apps then show "Update available" and, if the user agrees, download
+and install it themselves (or `update.bat` does; see WINDOWS_README.md,
+*Updating*). The tag must match `version.py`: if the
 tag is higher than the code's version, updated installs keep being offered
 the same update.

@@ -94,14 +94,27 @@ def parse_drop(data: str) -> str | None:
     return data.split("} {")[0].strip("{}").strip()
 
 
+def _hidden_window_kwargs() -> dict:
+    """Popen kwargs that keep a child process from flashing a console window."""
+    if os.name != "nt":
+        return {}
+    startupinfo = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
+    return {
+        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        "startupinfo": startupinfo,
+    }
+
+
 class TranscriberApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.proc: subprocess.Popen[str] | None = None
-        self.log_queue: "queue.Queue[str | None]" = queue.Queue()
+        self.log_queue: "queue.Queue[object]" = queue.Queue()
         self.input_dir: Path | None = None
         self.output_dir: Path | None = None
         self.run_log: RunLog | None = None
+        self.updating = False
         # Central, always-on log of everything shown in the main window,
         # appended across every session (separate from the per-run stt/run.log).
         self.app_log = RunLog.open(ROOT, filename="trm_app.log")
@@ -258,7 +271,7 @@ class TranscriberApp:
 
     # -- Run pipeline -------------------------------------------------------
     def _start(self) -> None:
-        if self.proc is not None:
+        if self.proc is not None or self.updating:
             return
         if not self.input_dir:
             messagebox.showinfo("Choose a folder first",
@@ -302,17 +315,11 @@ class TranscriberApp:
         self.log_queue.put(text)
 
     def _run_subprocess(self, argv: list[str], run_log: RunLog) -> None:
-        creationflags = 0
-        startupinfo = None
-        if os.name == "nt":
-            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            startupinfo = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
-            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
         try:
             self.proc = subprocess.Popen(
                 argv, cwd=str(ROOT), stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, bufsize=1,
-                creationflags=creationflags, startupinfo=startupinfo,
+                **_hidden_window_kwargs(),
             )
         except OSError as exc:
             self._emit(f"\nFailed to start transcription: {exc}\n", run_log)
@@ -331,6 +338,8 @@ class TranscriberApp:
                 item = self.log_queue.get_nowait()
                 if item is None:
                     self._on_finished()
+                elif callable(item):
+                    item()  # UI work handed over from a background thread
                 else:
                     self._append_log(item)
         except queue.Empty:
@@ -416,25 +425,100 @@ class TranscriberApp:
         self.log.configure(state="disabled")
 
     # -- Usage telemetry ----------------------------------------------------
+    # -- Self-update ----------------------------------------------------------
     def _show_update_alert(self, release) -> None:
-        """Tell the user a newer release is out and offer to open its page."""
-        self._append_log(
-            f"[update] newer release {release.tag} available -- {release.url}"
-        )
+        """Offer the newer release; on Yes, download and install it, then restart."""
+        self._append_log(f"[update] version {release.version} is available\n")
         message = (
             "A newer version of the transcriber is available.\n\n"
             f"You have:  {APP_VERSION}\n"
             f"Latest:    {release.version}\n\n"
-            "To update: close this window, then double-click update.bat\n"
-            "in the transcriber folder (see WINDOWS_README.md, Updating).\n\n"
-            f"Release page: {release.url}\n\n"
-            "Open the release page now?"
+            "Download and install it now? The transcriber will restart when\n"
+            "it is done. Your models and settings are kept."
         )
         try:
             if messagebox.askyesno("Update available", message):
-                webbrowser.open(release.url)
+                self._start_self_update(release)
+            else:
+                self._append_log("[update] skipped; you'll be asked again next time.\n")
         except Exception:
             pass  # never let the update prompt break the app
+
+    def _start_self_update(self, release) -> None:
+        if self.proc is not None:
+            messagebox.showinfo(
+                "Transcription in progress",
+                "The update will be offered again the next time you open the "
+                "transcriber, once this transcription has finished.",
+            )
+            return
+        self.updating = True
+        self.run_btn.state(["disabled"])
+        self.open_btn.state(["disabled"])
+        self.progress.start(12)
+        self._set_status(f"Updating to version {release.version}...")
+        threading.Thread(
+            target=self._self_update_worker, args=(release,), daemon=True
+        ).start()
+
+    def _self_update_worker(self, release) -> None:
+        """Background thread: download, install and set up the release."""
+        put = self.log_queue.put
+        try:
+            import update_app as ua
+
+            def run_setup(root: Path) -> int:
+                return ua.run_streaming(
+                    [sys.executable, str(root / "setup_deps.py")], root, put,
+                    **_hidden_window_kwargs(),
+                )
+
+            code = ua.run_update(
+                ROOT, APP_VERSION,
+                lookup=lambda: release,      # already found by the launch check
+                confirm=lambda: True,        # the user just said Yes
+                run_setup=run_setup,
+                log=lambda line: put(f"[update] {line}\n"),
+            )
+        except Exception as exc:
+            put(f"[update] failed: {exc}\n")
+            code = 1
+        put(lambda: self._on_self_update_done(code, release))
+
+    def _on_self_update_done(self, code: int, release) -> None:
+        self.progress.stop()
+        if code == 0:
+            self._set_status(f"Updated to version {release.version}")
+            messagebox.showinfo(
+                "Update installed",
+                f"Updated to version {release.version}.\n\n"
+                "The transcriber will now restart.",
+            )
+            self._restart()
+            return
+        self.updating = False
+        self.run_btn.state(["!disabled"])
+        self._set_status("Update did not complete")
+        messagebox.showerror(
+            "Update did not complete",
+            "See the log for details. You'll be offered the update again the "
+            "next time you open the transcriber, or you can run update.bat.",
+        )
+
+    def _restart(self) -> None:
+        """Start the updated app, then close this (old) one."""
+        import update_app as ua
+
+        try:
+            subprocess.Popen(ua.restart_command(ROOT, sys.executable), cwd=str(ROOT))
+        except OSError as exc:
+            messagebox.showerror(
+                "Could not restart",
+                f"{exc}\n\nThe update is installed. Start the transcriber "
+                "again with run.bat.",
+            )
+        self.app_log.close()
+        self.root.destroy()
 
     def _probe_audio(self, path: Path) -> float | None:
         """Duration of an audio file in seconds, via the bundled ffprobe."""
@@ -503,7 +587,7 @@ def _update_check_on_launch(app: "TranscriberApp") -> None:
 
         release = check_for_update(APP_VERSION)
         if release is not None:
-            app.root.after(0, lambda: app._show_update_alert(release))
+            app.log_queue.put(lambda: app._show_update_alert(release))
     except Exception:
         pass  # an update check must never disrupt the app
 

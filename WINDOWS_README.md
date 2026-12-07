@@ -88,26 +88,38 @@ When a newer version is published, the transcriber shows an
 keeps your speech engine, models and settings, so nothing large is downloaded
 again.
 
-### The easy way: `update.bat`
+### From the app (recommended)
+
+1. In the **"Update available"** message, click **Yes**.
+2. The update downloads and installs; progress shows in the log. (It waits
+   if a transcription is running, and offers the update again next time.)
+3. When it says **"Update installed"**, click **OK**. The transcriber closes
+   and reopens on the new version.
+
+Click **No** to skip; you'll be asked again the next time it opens. If the
+update can't finish (for example, no internet), it says so and the current
+version keeps working.
+
+### With `update.bat`
+
+To update at any time without opening the app:
 
 1. Close the transcriber window.
 2. Double-click **`update.bat`** (in the same folder as `run.bat`).
 3. It shows the version it found and asks *"Install it now?"*. Press **Enter**.
-4. It downloads the new version, replaces the program files, then runs setup
-   to fetch anything new. Wait for **"Update complete"**, then press any key.
-5. Double-click **`run.bat`** as usual.
+4. Wait for **"Update complete"**, press any key, then double-click
+   **`run.bat`** as usual.
 
 If it says you already have the latest version, there is nothing to do. If the
 download fails, nothing in the folder has been changed; just try again later.
 
-### By hand (if your folder has no `update.bat`)
+### By hand (older copies)
 
-Copies installed before `update.bat` existed need to be updated by hand once.
-After that, `update.bat` is included.
+Copies installed before self-updating existed need to be updated by hand
+once. After that, the app updates itself.
 
 1. Close the transcriber window.
-2. Open the latest release page: click **Yes** in the "Update available"
-   message, or go to
+2. Go to the latest release page:
    <https://github.com/joebywan/ftr-trm-transcriber/releases/latest>.
    Under **Assets**, click **Source code (zip)** to download it.
 3. Right-click the downloaded zip, choose **Extract All...**, then **Extract**.

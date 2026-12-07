@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Update the transcriber in place from the latest GitHub release.
 
-Run by double-clicking update.bat (needs internet). It:
+Used by the app itself (when the user accepts the "Update available"
+prompt) and by update.bat (needs internet). It:
   1. asks GitHub for the latest release and compares it with version.py,
   2. downloads that release's source zip and checks it really is this app,
   3. copies the new program files over this folder, never touching the
@@ -61,6 +62,32 @@ def install_files(src: Path, dst: Path) -> list[str]:
         shutil.copy2(path, target)
         copied.append(rel.as_posix())
     return copied
+
+
+def restart_command(root: Path, python: str) -> list[str]:
+    """The command that starts the (updated) app again."""
+    return [python, str(Path(root) / APP_MARKER)]
+
+
+def run_streaming(
+    argv: list[str], cwd: Path, on_line: Callable[[str], None], **popen_kwargs
+) -> int:
+    """Run a command, passing each output line to `on_line`; return its exit
+    code (1 if it could not be started)."""
+    try:
+        proc = subprocess.Popen(
+            argv, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, text=True, errors="replace", bufsize=1,
+            **popen_kwargs,
+        )
+    except OSError as exc:
+        on_line(f"Could not start {argv[0]}: {exc}\n")
+        return 1
+    with proc:  # closes the output pipe when done
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            on_line(line)
+        return proc.wait()
 
 
 def _download(url: str, dest: Path) -> None:
@@ -130,14 +157,16 @@ def run_update(
         log("Setup reported a problem. Run setup.bat again once online.")
         return 1
     log(f"Update complete. You are now on version {release.version}.")
-    log("Double-click run.bat to start the transcriber.")
     return 0
 
 
 def main() -> int:
     from version import APP_VERSION
 
-    return run_update(ROOT, APP_VERSION)
+    code = run_update(ROOT, APP_VERSION)
+    if code == 0:
+        print("Double-click run.bat to start the transcriber.")
+    return code
 
 
 if __name__ == "__main__":

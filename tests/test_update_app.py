@@ -155,6 +155,49 @@ class RunUpdateTests(unittest.TestCase):
         self.assertFalse((self.root / "README.md").exists())
 
 
+class RestartCommandTests(unittest.TestCase):
+    def test_relaunches_the_app_with_the_same_python(self) -> None:
+        root = Path("C:/apps/transcriber")
+        self.assertEqual(
+            ua.restart_command(root, "C:/Python/pythonw.exe"),
+            ["C:/Python/pythonw.exe", str(root / "trm_stt_app.py")],
+        )
+
+
+class RunStreamingTests(unittest.TestCase):
+    def test_streams_lines_and_returns_exit_code(self) -> None:
+        import sys
+        lines: list[str] = []
+        code = ua.run_streaming(
+            [sys.executable, "-c", "print('one'); print('two'); raise SystemExit(3)"],
+            Path.cwd(), lines.append,
+        )
+        self.assertEqual(code, 3)
+        self.assertEqual([l.strip() for l in lines], ["one", "two"])
+
+    def test_unstartable_command_reports_and_fails(self) -> None:
+        lines: list[str] = []
+        code = ua.run_streaming(["/no/such/program"], Path.cwd(), lines.append)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("Could not start" in l for l in lines))
+
+
+class InAppUpdateTests(RunUpdateTests):
+    """The app passes the release it already found and the user's 'Yes'."""
+
+    def test_no_second_prompt_and_no_run_bat_instruction(self) -> None:
+        asked = []
+        rc = ua.run_update(
+            self.root, "1.0.0",
+            lookup=lambda: self.release, download=self._download,
+            confirm=lambda: asked.append(1) or True,
+            run_setup=lambda root: 0, log=self.lines.append,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(asked, [1])  # confirm is the app's stored 'Yes'
+        self.assertFalse(any("run.bat" in l for l in self.lines))
+
+
 class VersionTests(unittest.TestCase):
     def test_single_version_source(self) -> None:
         import version
