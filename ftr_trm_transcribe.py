@@ -28,6 +28,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from ftr_trm_converter import describe_exit_code, isolated_subprocess_kwargs
+
 
 LOG = logging.getLogger("ftr-trm-stt")
 
@@ -130,6 +132,7 @@ def run_command(args: Sequence[str | Path], *, label: str) -> subprocess.Complet
             check=False,
             capture_output=True,
             text=True,
+            **isolated_subprocess_kwargs(),
         )
     except FileNotFoundError as exc:
         raise PipelineError(f"{label} executable not found: {args[0]}") from exc
@@ -141,7 +144,7 @@ def run_command(args: Sequence[str | Path], *, label: str) -> subprocess.Complet
 
     if completed.returncode != 0:
         stderr = tail_text(completed.stderr) or "no stderr"
-        raise PipelineError(f"{label} failed with exit code {completed.returncode}:\n{stderr}")
+        raise PipelineError(f"{describe_exit_code(label, completed.returncode)}:\n{stderr}")
     return completed
 
 
@@ -318,6 +321,7 @@ def probe_duration(path: Path, ffprobe: str) -> float | None:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            **isolated_subprocess_kwargs(),
         )
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         LOG.warning("could not probe duration of %s: %s", path.name, exc)

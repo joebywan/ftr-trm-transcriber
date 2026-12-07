@@ -39,6 +39,7 @@ recombined per-channel transcript); tune with `--section-minutes N`.
 | `ftr_trm_transcribe.py` | Run whisper.cpp per channel, merge transcripts |
 | `trm_to_text.py` | One-step convert + transcribe wrapper |
 | `trm_stt_app.py` | Drag-and-drop desktop GUI (Tkinter) |
+| `run_log.py` | GUI helper: appends each run's output to `<folder>/stt/run.log` |
 | `setup_deps.py` | One-time online download of the offline runtime |
 
 More detail: [FTR_TRM_STT_PIPELINE.md](FTR_TRM_STT_PIPELINE.md) and

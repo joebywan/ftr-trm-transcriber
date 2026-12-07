@@ -65,6 +65,12 @@ Inside the folder you selected, under `stt\`:
 The **merged** transcript labels every line with its channel
 (`channel_1`, `channel_2`, ...), which usually maps to a courtroom microphone.
 
+### If something goes wrong
+
+Every run is also recorded in **`stt\run.log`** inside the folder you
+selected. If a transcription fails, please send that `run.log` file (no need
+to photograph the screen).
+
 ### Long recordings
 
 Anything longer than 15 minutes is automatically split into 15-minute

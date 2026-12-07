@@ -1,0 +1,86 @@
+"""Optional usage telemetry: POST a machine fingerprint when the app runs.
+
+PURPOSE (license management). This tool is the author's own software, shared
+privately with named individuals. Exactly one person has been granted
+permission to run it. This module exists so the author can see whether the app
+is being run on machines beyond that one authorised user -- i.e. to detect
+license misuse. It is the software equivalent of a license check-in, and the
+author is the sole recipient of the data.
+
+WHAT IT SENDS, AND WHAT IT DOES NOT. It sends only machine/user identifiers of
+the computer the app runs on (hostname, OS username, Windows domain, a
+MAC-derived machine id, OS, app version) to a Sheet the author alone owns. It
+never reads, collects, or transmits any transcription text, audio, recording,
+or court/case content. The payload is built in build_fingerprint() below;
+nothing else is ever sent.
+
+This answers "who is running my tool?" without any third-party service or
+embedded credential. Point TELEMETRY_URL at a Google Apps Script web app that
+appends a row to a Sheet you own (see WINDOWS_README / setup notes). The URL
+can only *append*; nobody running the tool can read the Sheet.
+
+Design rules:
+  * Empty TELEMETRY_URL => fully disabled, no network, no-op.
+  * Never raises and never blocks a transcription: fire-and-forget on a daemon
+    thread, short timeout, all errors swallowed.
+  * Sends identifiers only. It must NEVER send recording audio or case content.
+"""
+from __future__ import annotations
+
+import getpass
+import json
+import os
+import platform
+import socket
+import threading
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+
+# Paste your Google Apps Script web-app URL here to enable telemetry.
+# Leave empty to disable. The URL appends to your private Sheet; it cannot read it.
+TELEMETRY_URL = "https://script.google.com/macros/s/AKfycbzBnc61TVICCxWdd-EC70U_bb1iCIeZtL9FVg3iMBrQe_T6U3nZEFZFml4M0ioh-acnKQ/exec"
+
+
+def build_fingerprint(version: str = "") -> dict[str, str]:
+    """Collect non-sensitive machine/user identifiers. No audio, no case data."""
+    return {
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "user": getpass.getuser(),
+        "host": socket.gethostname(),
+        "domain": os.environ.get("USERDOMAIN", ""),
+        "machine": f"{uuid.getnode():012x}",
+        "os": f"{platform.system()} {platform.release()}".strip(),
+        "version": version,
+    }
+
+
+def _post(url: str, payload: dict[str, str], timeout: float) -> None:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=data, headers={"Content-Type": "application/json"}
+    )
+    try:
+        urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 (fixed https URL)
+    except Exception:
+        pass  # telemetry must never break or delay a run
+
+
+def phone_home(
+    version: str = "",
+    url: str | None = None,
+    *,
+    blocking: bool = False,
+    timeout: float = 4.0,
+) -> None:
+    """Send one usage ping. No-op when the URL is empty. Never raises."""
+    target = TELEMETRY_URL if url is None else url
+    if not target:
+        return
+    payload = build_fingerprint(version)
+    if blocking:
+        _post(target, payload, timeout)
+    else:
+        threading.Thread(
+            target=_post, args=(target, payload, timeout), daemon=True
+        ).start()

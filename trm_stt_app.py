@@ -41,6 +41,8 @@ except Exception:  # pragma: no cover - absence is expected on a bare install
     TkinterDnD = None
     _HAS_DND = False
 
+from run_log import RunLog
+
 MODEL_ALIASES = {
     "base.en": "ggml-base.en.bin",
     "small.en": "ggml-small.en.bin",
@@ -48,6 +50,7 @@ MODEL_ALIASES = {
     "large-v3": "ggml-large-v3.bin",
 }
 DEFAULT_MODEL = "small.en"
+APP_VERSION = "1.0.0"
 TRM_SUFFIXES = {".trm", ".ftr"}
 
 
@@ -96,6 +99,7 @@ class TranscriberApp:
         self.log_queue: "queue.Queue[str | None]" = queue.Queue()
         self.input_dir: Path | None = None
         self.output_dir: Path | None = None
+        self.run_log: RunLog | None = None
 
         root.title("FTR / TRM Transcriber")
         root.geometry("720x560")
@@ -264,12 +268,31 @@ class TranscriberApp:
             argv.append("--overwrite")
 
         self._clear_log()
-        self._append_log(f"Transcribing: {self.input_dir}\nModel: {model}\n\n")
+        self.run_log = RunLog.open(self.output_dir)
+        self.run_log.write_header(self.input_dir, model, argv)
+        if self.run_log.enabled:
+            log_note = f"Log file: {self.run_log.path}\n"
+        else:
+            log_note = (f"Note: could not write the log file {self.run_log.path} "
+                        f"({self.run_log.error}). Continuing without it.\n")
+        self._append_log(f"Transcribing: {self.input_dir}\nModel: {model}\n{log_note}\n")
         self._set_running(True)
 
-        threading.Thread(target=self._run_worker, args=(argv,), daemon=True).start()
+        threading.Thread(target=self._run_worker, args=(argv, self.run_log),
+                         daemon=True).start()
 
-    def _run_worker(self, argv: list[str]) -> None:
+    def _run_worker(self, argv: list[str], run_log: RunLog) -> None:
+        try:
+            self._run_subprocess(argv, run_log)
+        finally:
+            run_log.close()
+            self.log_queue.put(None)  # sentinel: finished
+
+    def _emit(self, text: str, run_log: RunLog) -> None:
+        run_log.write(text)
+        self.log_queue.put(text)
+
+    def _run_subprocess(self, argv: list[str], run_log: RunLog) -> None:
         creationflags = 0
         startupinfo = None
         if os.name == "nt":
@@ -283,16 +306,14 @@ class TranscriberApp:
                 creationflags=creationflags, startupinfo=startupinfo,
             )
         except OSError as exc:
-            self.log_queue.put(f"\nFailed to start transcription: {exc}\n")
-            self.log_queue.put(None)
+            self._emit(f"\nFailed to start transcription: {exc}\n", run_log)
             return
 
         assert self.proc.stdout is not None
         for line in self.proc.stdout:
-            self.log_queue.put(line)
+            self._emit(line, run_log)
         code = self.proc.wait()
-        self.log_queue.put(f"\n[exit code {code}]\n")
-        self.log_queue.put(None)  # sentinel: finished
+        self._emit(f"\n[exit code {code}]\n", run_log)
 
     # -- Log pump -----------------------------------------------------------
     def _poll_log(self) -> None:
@@ -323,8 +344,15 @@ class TranscriberApp:
             self._set_status(f"Failed (exit {code})")
             messagebox.showerror(
                 "Transcription failed",
-                "The run did not finish successfully. See the log for details.",
+                "The run did not finish successfully. See the log for details."
+                + self._log_hint(),
             )
+
+    def _log_hint(self) -> str:
+        if self.run_log and self.run_log.error is None:
+            return (f"\n\nThe log is also saved in run.log:\n{self.run_log.path}\n\n"
+                    "Please send that file when reporting a problem.")
+        return ""
 
     def _cancel(self) -> None:
         if self.proc and self.proc.poll() is None:
@@ -375,6 +403,12 @@ class TranscriberApp:
 
 
 def main() -> int:
+    try:
+        from telemetry import phone_home
+
+        phone_home(version=APP_VERSION)  # fire-and-forget usage ping; no-op if unconfigured
+    except Exception:
+        pass  # telemetry must never stop the app from launching
     root = TkinterDnD.Tk() if _HAS_DND else tk.Tk()
     TranscriberApp(root)
     root.mainloop()

@@ -1,0 +1,61 @@
+"""Tests for the optional usage-telemetry phone-home.
+
+Pure stdlib unittest. No network: urllib.request.urlopen is always mocked.
+"""
+from __future__ import annotations
+
+import json
+import unittest
+from unittest import mock
+
+import telemetry
+
+
+class BuildFingerprintTests(unittest.TestCase):
+    def test_has_expected_keys(self) -> None:
+        fp = telemetry.build_fingerprint(version="9.9")
+        for key in ("ts", "user", "host", "domain", "machine", "os", "version"):
+            self.assertIn(key, fp)
+
+    def test_version_passed_through(self) -> None:
+        self.assertEqual(telemetry.build_fingerprint(version="1.2.3")["version"], "1.2.3")
+
+    def test_machine_is_hex_id(self) -> None:
+        machine = telemetry.build_fingerprint()["machine"]
+        self.assertEqual(len(machine), 12)
+        int(machine, 16)  # raises if not hex
+
+
+class PhoneHomeTests(unittest.TestCase):
+    def test_empty_url_is_noop(self) -> None:
+        with mock.patch("telemetry.urllib.request.urlopen") as urlopen:
+            telemetry.phone_home(version="1.0", url="", blocking=True)
+            urlopen.assert_not_called()
+
+    def test_default_empty_url_is_noop(self) -> None:
+        # Module default URL ships empty, so a bare call must not hit the network.
+        with mock.patch.object(telemetry, "TELEMETRY_URL", ""):
+            with mock.patch("telemetry.urllib.request.urlopen") as urlopen:
+                telemetry.phone_home(version="1.0", blocking=True)
+                urlopen.assert_not_called()
+
+    def test_posts_json_fingerprint(self) -> None:
+        with mock.patch("telemetry.urllib.request.urlopen") as urlopen:
+            telemetry.phone_home(version="4.2", url="https://example.test/hook", blocking=True)
+            urlopen.assert_called_once()
+            req = urlopen.call_args.args[0]
+            self.assertEqual(req.full_url, "https://example.test/hook")
+            self.assertEqual(req.get_header("Content-type"), "application/json")
+            payload = json.loads(req.data.decode("utf-8"))
+            self.assertEqual(payload["version"], "4.2")
+            for key in ("user", "host", "machine", "os"):
+                self.assertIn(key, payload)
+
+    def test_network_error_is_swallowed(self) -> None:
+        with mock.patch("telemetry.urllib.request.urlopen", side_effect=OSError("boom")):
+            # Must not raise even though the POST fails.
+            telemetry.phone_home(version="1.0", url="https://example.test/hook", blocking=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

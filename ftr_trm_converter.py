@@ -88,6 +88,34 @@ class ProbeResult:
     message: str | None = None
 
 
+# Windows STATUS_CONTROL_C_EXIT (0xC000013A) as unsigned and signed exit codes.
+CONSOLE_INTERRUPT_EXIT_CODES = (3221225786, -1073741510)
+
+
+def isolated_subprocess_kwargs() -> dict:
+    """Keep external tools from receiving the parent's console control events.
+
+    On Windows, CREATE_NO_WINDOW gives the child its own hidden console (so a
+    close/Ctrl event on the parent's console does not reach it) and
+    CREATE_NEW_PROCESS_GROUP blocks Ctrl+C.
+    """
+    kwargs: dict = {"stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+        )
+    return kwargs
+
+
+def describe_exit_code(label: str, returncode: int) -> str:
+    if returncode in CONSOLE_INTERRUPT_EXIT_CODES:
+        return (
+            f"{label} was interrupted by a Windows console close/Ctrl+C signal "
+            f"(exit code {returncode}); this is not a bad file"
+        )
+    return f"{label} failed with exit code {returncode}"
+
+
 def clean_stream(text: str) -> str:
     """Normalize FFmpeg carriage-return progress into readable lines."""
     lines: list[str] = []
@@ -124,6 +152,7 @@ def run_command(
             check=False,
             capture_output=True,
             text=True,
+            **isolated_subprocess_kwargs(),
         )
     except FileNotFoundError as exc:
         raise ConverterError(f"{label} executable not found: {args[0]}") from exc
@@ -141,7 +170,7 @@ def run_command(
         LOG.info("%s stderr:\n%s", label, indent_text(result.stderr))
 
     if check and result.returncode != 0:
-        raise ConverterError(f"{label} failed with exit code {result.returncode}")
+        raise ConverterError(describe_exit_code(label, result.returncode))
     return result
 
 
